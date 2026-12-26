@@ -21,12 +21,17 @@ else()
     set(OPENDOORS_LINK_TARGET OpenDoors::Static)
 endif()
 
-add_executable(ashline src/main.c src/term.c src/game.c src/scores.c)
+add_executable(ashline src/main.c src/term.c src/caps.c src/inflate.c src/hd_data.c src/lo_data.c src/snd.c src/sound_data.c src/music_data.c
+    src/game.c src/view_text.c src/view_lo.c src/view_hd.c src/scores.c src/files.c src/prefs.c src/ibbs.c)
 target_compile_options(ashline PRIVATE -Wall -Wextra)
+if(ASH_TESTING)
+    target_compile_definitions(ashline PRIVATE ASH_TESTING)
+endif()
 if(WIN32)
     # The resource object only defines resources, so a static library would
     # drop it; add it directly so the local window's toolbar icons appear.
     target_sources(ashline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/OpenDoors/src/ODRes.rc)
+    target_link_libraries(ashline PRIVATE winhttp)
 else()
     target_link_libraries(ashline PRIVATE m)
 endif()

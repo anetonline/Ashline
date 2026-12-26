@@ -13,8 +13,32 @@ traffic alone, and bring down the Juggernaut war-rig at the end of every sector.
 | Space or F | nose cannon |
 | X or Enter | use the selected special |
 | Z | choose the next special |
+| T | auto-fire on or off |
+| M | sound on or off |
 | P | pause |
 | Q | abandon the patrol (your score still counts) |
+
+With **SyncTERM 2.0** you can hold keys down: steer, speed up and fire all at
+once, and let go to stop. A **gamepad** works too: the stick or pad steers and
+sets the speed, A or the right trigger fires, B uses the special.
+
+## Today's Patrol
+
+One road a day, the same for every caller on every BBS, always on Normal. It
+changes at midnight UTC and has a board of its own.
+
+## Display and sound
+
+Press **C** on the title screen to change the display, or open **Options**.
+
+| Display | What you get |
+|---|---|
+| HD | smooth scrolling, detailed vehicles and a dashboard (SyncTERM 2.0) |
+| 24-bit, 256 colors | the road in half-block pixels |
+| 16 colors | the classic ANSI look, and the least to send |
+
+SyncTERM 2.0 also plays real engine, gun and explosion sounds and music for
+every sector. Options turns sound, engine and music on or off separately.
 
 ## The Cinder Gangs
 

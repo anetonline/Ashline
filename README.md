@@ -1,4 +1,4 @@
-# ASHLINE v1.0.2
+# ASHLINE v1.1.0
 
 **A highway-combat door game for BBS systems** - by StingRay, A-Net Online BBS
 (telnet `bbs.a-net.online:1337`, web `a-net.fyi`)
@@ -7,7 +7,12 @@ The fires took the interior years ago. One highway still crosses the burn:
 the Ashline. You drive a Warden rig - armored, fast, with a nose cannon - and
 keep the road open against the Cinder Gangs.
 
-- Real-time driving at 20 frames a second in 80x24 CP437 ANSI.
+- **HD in SyncTERM 2.0**: smooth scrolling at 30 frames a second, detailed
+  vehicles and a real dashboard. 24-bit and 256-color half-block displays, and
+  the classic 16-color ANSI for every other terminal.
+- Engine, weapons, explosions and seven pieces of music (SyncTERM 2.0).
+- Hold keys down or use a gamepad in SyncTERM 2.0.
+- **Today's Patrol**: one road a day, the same for everyone.
 - Four sectors, each with its own road: **Dustbowl** (desert), **Rust City**
   (walls and median barriers), **Spillway** (a narrow bridge over water) and
   **Blackpine** (night forest). After the fourth, the run loops one tier hotter.
@@ -17,11 +22,27 @@ keep the road open against the Cinder Gangs.
   homing rockets, caltrops, EMP and nitro. Kill chains multiply points up to x8.
 - Easy / Normal / Hard, a shared **Hall of Wardens** high-score board for all
   nodes, and an ANSI bulletin of the top scores for your menus.
-- Only the parts of the screen that change are sent, so it runs smoothly over
-  telnet: typically 6-13 KB/s while driving.
+- Optional InterBBS boards through the A-Net Score Hub.
+- Only what changes is sent, and a slow line gets fewer frames, not lag.
 - Built on [OpenDoors](https://github.com/RealDeuce/OpenDoors): DOOR32.SYS and
   every other drop file OpenDoors understands. Linux x86-64 and Raspberry Pi
-  (ARM64) builds are fully static; Windows builds come in 32- and 64-bit.
+  (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
+  are FreeBSD and macOS builds too.
+
+## What's new in 1.1.0
+
+- HD, 24-bit and 256-color displays, sound and music, held keys and gamepads,
+  Today's Patrol, auto-fire, an Options screen, and InterBBS score sharing.
+- Two nodes saving a score at the same moment no longer lose one of them, and
+  on Windows a failed save can no longer empty the Hall of Wardens.
+- Your EMP no longer sends civilians spinning, and a civilian killed by a
+  Wasp's mine isn't charged to you.
+- The trap bonus is only paid for wrecks that a trap caused.
+- Hits match what you see on the screen; vehicles no longer drive through
+  each other.
+- The boss's attacks and your rate of fire no longer depend on the frame rate.
+- Drop files with a path longer than 59 characters work.
+- Works when the BBS starts it from another folder.
 
 ## What's new in 1.0.2
 

@@ -1,35 +1,24 @@
-/* Ashline -- gameplay.
+/* Ashline -- the rules of a patrol.
  *
- * The playfield is columns 1-58; the HUD is columns 60-79.  The road is
- * a stream of generated rows that scrolls down the screen as you drive.
- * Things painted on the road (mines, caltrops, crates, explosions) are
- * stored in road coordinates so they move in step with it; vehicles
- * keep their own screen position and speed.
- *
- * All CP437 glyphs are written as \xNN escapes, never typed as Unicode. */
-#include "term.h"
-#include "game.h"
+ * The road is a stream of generated rows that scrolls down the screen as you
+ * drive.  play.h has the state; the view_*.c files draw it. */
+#include "play.h"
+#include "snd.h"
+#include "caps.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <time.h>
 
-#define PF_W       58
-#define HUD_X      60
-#define PY         19           /* top row of the player's car */
-#define FRAME_MS   50           /* 20 frames per second */
-#define RING       64
-#define MAX_ENT    24
-#define MAX_SHOT   64
-#define MAX_HAZ    40
-#define MAX_PICK   6
-#define MAX_BOOM   32
-#define SPD_MIN    8.0f
-#define SPD_MAX    28.0f
 #define SECTOR_LEN 1700L        /* rows from the start of a sector to its Juggernaut */
 
-enum { TR_DESERT, TR_CITY, TR_BRIDGE, TR_PINES };
+Game G;
+long g_base;
+int  g_autofire = 0;
+
+static void fx(int kind, float x, float y, long v);
+
 static const char *SECTOR_NAMES[4] = { "DUSTBOWL", "RUST CITY", "SPILLWAY", "BLACKPINE" };
 static const char *MODE_NAMES[MODE_COUNT] = { "Easy", "Normal", "Hard" };
 
@@ -49,12 +38,6 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 /* ------------------------------------------------------------------ */
 /*  Road                                                               */
 /* ------------------------------------------------------------------ */
-typedef struct {
-    short l, r, ml, mr;             /* road edges; median (-1 = none) */
-    unsigned char terr, lanes;
-    unsigned char dx[2], dc[2], da[2];  /* scenery: column, glyph, attribute (dc 0 = none) */
-} Row;
-
 static Row  g_ring[RING];
 static struct {
     float c, w, tc, tw;
@@ -62,9 +45,16 @@ static struct {
     unsigned char terr;
     long next;
 } gen;
-static long g_base;                 /* road row shown on screen line 24 */
 
-static void gen_one(void)
+/* The road has dice of its own: Today's Patrol is the same road for everyone,
+ * whatever else happens on it. */
+static unsigned g_road_seed = 1, g_wave_seed = 1;
+static void swap_dice(unsigned *other) { unsigned t = g_seed; g_seed = *other; *other = t; }
+
+static void gen_row(void);
+static void gen_one(void) { swap_dice(&g_road_seed); gen_row(); swap_dice(&g_road_seed); }
+
+static void gen_row(void)
 {
     long w = gen.next++;
     Row *rw = &g_ring[w & (RING - 1)];
@@ -128,153 +118,34 @@ static void gen_one(void)
     }
 }
 
-static Row *row_w(long w)
+Row *row_w(long w)
 {
     while (gen.next <= w) gen_one();
     return &g_ring[w & (RING - 1)];
 }
-static Row *row_y(int y) { return row_w(g_base + (SCR_H - y)); }
+Row *row_y(int y) { return row_w(g_base + (SCR_H - y)); }
 
-static int on_road(const Row *rw, int x)
+int on_road(const Row *rw, int x)
 {
     if (x < rw->l || x > rw->r) return 0;
     if (rw->ml >= 0 && x >= rw->ml && x <= rw->mr) return 0;
     return 1;
 }
 
-static void road_cell(const Row *rw, long w, int x, unsigned char *ch, uint8_t *at)
-{
-    int stripe = (int)((w >> 2) & 1);
-    int i;
-    for (i = 0; i < 2; i++)
-        if (rw->dc[i] && rw->dx[i] == x) { *ch = rw->dc[i]; *at = rw->da[i]; return; }
-
-    if (x >= rw->l && x <= rw->r) {
-        if (rw->ml >= 0 && x >= rw->ml && x <= rw->mr) {
-            *ch = 0xB2; *at = ATTR(stripe ? YELLOW : DGRAY, BLACK); return;
-        }
-        *ch = ' '; *at = ATTR(GRAY, BLACK);
-        if (rw->ml < 0 && (w & 7) < 4) {
-            int width = rw->r - rw->l + 1, k;
-            for (k = 1; k < rw->lanes; k++)
-                if (x == rw->l + k * width / rw->lanes) { *ch = 0xB3; *at = ATTR(DGRAY, BLACK); }
-        }
-        return;
-    }
-    if (x == rw->l - 1 || x == rw->r + 1) {
-        int left = x == rw->l - 1;
-        switch (rw->terr) {
-            case TR_DESERT: *ch = left ? 0xDE : 0xDD; *at = ATTR(stripe ? RED : GRAY, BROWN); return;
-            case TR_CITY:   *ch = left ? 0xDE : 0xDD; *at = ATTR(stripe ? YELLOW : DGRAY, GRAY); return;
-            case TR_BRIDGE: *ch = 0xBA; *at = ATTR(WHITE, BLUE); return;
-            default:
-                if ((w & 7) == 0) { *ch = 0xF9; *at = ATTR(LRED, BLACK); }
-                else { *ch = 0xB3; *at = ATTR(GRAY, BLACK); }
-                return;
-        }
-    }
-    switch (rw->terr) {
-        case TR_DESERT: *ch = ' '; *at = ATTR(YELLOW, BROWN); return;
-        case TR_CITY:
-            if (x >= rw->l - 3 && x <= rw->r + 3) { *ch = ' '; *at = ATTR(BLACK, GRAY); }
-            else { *ch = 0xB2; *at = ATTR(DGRAY, BLACK); }
-            return;
-        case TR_BRIDGE: *ch = ' '; *at = ATTR(LCYAN, BLUE); return;
-        default: *ch = 0xB0; *at = ATTR(GREEN, BLACK); return;
-    }
-}
-
 /* ------------------------------------------------------------------ */
-/*  Sprites                                                            */
+/*  Vehicles and small things                                          */
 /* ------------------------------------------------------------------ */
-typedef struct { int w, h; const char *ch[4]; const char *col[4]; } Sprite;
-
-enum { E_NONE, E_SCRAPPER, E_RAM, E_SPITTER, E_HAULER, E_WASP, E_CIVIL, E_JUGG, E_TYPES };
-
-static const Sprite SP_PLAYER = { 3, 3, { "\xDC\xDB\xDC", "\xDB\xB1\xDB", "\xDB\xDF\xDB" }, { "BBB", "BFB", "BBB" } };
-static const Sprite SPRITES[E_TYPES] = {
-    { 0, 0, { 0 }, { 0 } },
-    { 1, 2, { "\xEA", "\xBA" }, { "C", "8" } },
-    { 3, 3, { "\xDC\xDC\xDC", "\xDB\xDB\xDB", "\xDB\xB2\xDB" }, { "777", "666", "666" } },
-    { 3, 2, { "\xDC\xDB\xDC", "\xDB\xE9\xDB" }, { "DDD", "DED" } },
-    { 3, 4, { "\xDB\xDB\xDB", "\xB2\xB2\xB2", "\xB2\xB2\xB2", "\xDF\xDF\xDF" }, { "AAA", "222", "222", "888" } },
-    { 3, 1, { "\xC4\xE8\xC4" }, { "EEE" } },
-    { 3, 2, { "\xDC\xDB\xDC", "\xDF\xDB\xDF" }, { "999", "999" } },
-    { 9, 4, { "\xDC\xDB\xDC\xDB\xDB\xDB\xDC\xDB\xDC",
-              "\xDB\xE9\xDB\xB2\xB2\xB2\xDB\xE9\xDB",
-              "\xDB\xDB\xDB\xB2\xFE\xB2\xDB\xDB\xDB",
-              "\xDF\xDB\xDF\xDB\xDB\xDB\xDF\xDB\xDF" },
-            { "444CCC444", "4E4CCC4E4", "444CFC444", "888444888" } },
-};
+static const unsigned char ENT_W[E_TYPES] = { 0, 1, 3, 3, 3, 3, 3, 9 };
+static const unsigned char ENT_H[E_TYPES] = { 0, 2, 3, 2, 4, 1, 2, 4 };
 static const int   ENT_HP[E_TYPES]   = { 0, 1, 3, 3, 7, 2, 1, 60 };
 static const int   ENT_PTS[E_TYPES]  = { 0, 150, 250, 300, 500, 350, 0, 5000 };
-
-static int hexval(char c) { return c >= 'A' ? c - 'A' + 10 : c - '0'; }
-
-static void draw_sprite(const Sprite *sp, int x, int y, int force_fg)
-{
-    int i, j;
-    for (j = 0; j < sp->h; j++) {
-        int yy = y + j;
-        if (yy < 1 || yy > SCR_H) continue;
-        for (i = 0; i < sp->w; i++) {
-            int xx = x + i, fg;
-            if (xx < 1 || xx > PF_W || sp->col[j][i] == '.') continue;
-            fg = force_fg >= 0 ? force_fg : hexval(sp->col[j][i]);
-            scr_putc(xx, yy, (unsigned char)sp->ch[j][i], ATTR(fg, (scr_attr(xx, yy) >> 4) & 7));
-        }
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/*  Game state                                                         */
-/* ------------------------------------------------------------------ */
-typedef struct {
-    int type, hp, w, h, color, state, dying;
-    float x, y, spd, vx, t, cd, stun, flash, hitcd, ty;
-} Ent;
-
-enum { S_CANNON, S_ROCKET, S_ENEMY, S_BOSS };
-typedef struct { int on, kind; float x, y, vx, vy; int dmg; } Shot;
-
-enum { H_MINE, H_CALTROP, H_SCORCH };
-typedef struct { int on, kind, x, w; long wy; } Haz;
-
-enum { P_FUEL, P_REPAIR, P_ROCKET, P_CALTROP, P_EMP, P_NITRO, P_SHIELD, P_TYPES };
-static const char  PICK_CH[P_TYPES]   = { 'F', '+', 'R', 'C', 'E', 'N', 'S' };
 static const uint8_t PICK_AT[P_TYPES] = { ATTR(YELLOW, GREEN), ATTR(WHITE, RED), ATTR(WHITE, MAGENTA), ATTR(WHITE, CYAN),
                                           ATTR(YELLOW, BLUE), ATTR(WHITE, BROWN), ATTR(LCYAN, BLUE) };
-static const char *PICK_NAME[P_TYPES] = { "FUEL +40", "REPAIR +30", "ROCKETS +4", "CALTROPS +3", "EMP +1", "NITRO +1", "SHIELD" };
-typedef struct { int on, kind, x; long wy; float fall; } Pick;
-
-typedef struct { int on, big; float x; float wy; float t; } Boom;
-
-enum { SP_ROCKET, SP_CALTROP, SP_EMP, SP_NITRO, SP_COUNT };
+static const char *PICK_NAME[P_TYPES] = { "FUEL +40", "ARMOR +30", "ROCKETS +4", "CALTROPS +3", "EMP +1", "NITRO +1", "SHIELD" };
 static const char *SPECIAL_NAME[SP_COUNT] = { "ROCKETS", "CALTROPS", "EMP", "NITRO" };
+const char *special_name(int s) { return SPECIAL_NAME[s]; }
 
-static struct {
-    int mode, over, quit, hangup, active;
-    float dist, sectorDist;
-    int sector, tier;                   /* sector 1..4 within tier */
-    long score, hiscore, rowsScored;
-    int kills, bosses;
-
-    int px, lives;
-    float spd, armor, fuel, heat, invuln, shield, nitro, emp, dead, fireCd, offCd, wallCd;
-    int overheat;
-    int ammo[SP_COUNT], sel;
-    int chain; float chainT;
-    float spawnT, dropT, bossT, msgT, clock;
-    int bossPhase;                      /* 0 normal, 1 warning, 2 fighting, 3 wreck/cleanup */
-    char msg[60]; uint8_t msgAttr;
-    float dmgMul, spawnMul;
-
-    Ent  ent[MAX_ENT];
-    Shot shot[MAX_SHOT];
-    Haz  haz[MAX_HAZ];
-    Pick pick[MAX_PICK];
-    Boom boom[MAX_BOOM];
-} G;
+int cell(float v) { return (int)floorf(v + 0.5f); }
 
 static void message(const char *s, uint8_t attr, float secs)
 {
@@ -282,13 +153,14 @@ static void message(const char *s, uint8_t attr, float secs)
     G.msgAttr = attr; G.msgT = secs;
 }
 
-static float sy_of_wy(float wy) { return (float)SCR_H - (wy - (float)g_base); }
+float sy_of_wy(float wy) { return (float)SCR_H - (wy - (float)g_base); }
 static float wy_of_sy(float y)  { return (float)g_base + ((float)SCR_H - y); }
 
 static void boom_at(float x, float y, int big)
 {
     int i;
     for (i = 0; i < MAX_BOOM; i++) if (!G.boom[i].on) {
+        if (big) fx(big == 1 ? FX_BIGBOOM : FX_BOOM, x, y, 0);
         G.boom[i].on = 1; G.boom[i].big = big; G.boom[i].x = x; G.boom[i].wy = wy_of_sy(y); G.boom[i].t = 0;
         return;
     }
@@ -309,9 +181,8 @@ static Ent *new_ent(int type)
     for (i = 0; i < MAX_ENT; i++) if (G.ent[i].type == E_NONE) {
         Ent *e = &G.ent[i];
         memset(e, 0, sizeof *e);
-        e->type = type; e->w = SPRITES[type].w; e->h = SPRITES[type].h;
+        e->type = type; e->w = ENT_W[type]; e->h = ENT_H[type]; e->id = ++G.nextId;
         e->hp = ENT_HP[type] + (type != E_CIVIL && type != E_JUGG ? (G.tier - 1) : 0);
-        e->color = -1;
         return e;
     }
     return NULL;
@@ -350,6 +221,7 @@ static void spawn_enemy(int type)
         case E_WASP:
             e->y = -1; e->spd = G.spd - 6; e->ty = (float)rnd(3, 7);
             e->x = (float)rnd(3, PF_W - 4); e->cd = 1.5f;
+            fx(FX_WASP, e->x, 1, 0);
             break;
         default:                           /* appear ahead */
             e->y = (float)(-e->h);
@@ -358,7 +230,7 @@ static void spawn_enemy(int type)
             e->x = (float)lane_x(1, e->w);
             e->ty = (float)rnd(3, 8);
             e->cd = 1.5f;
-            if (type == E_CIVIL) { static const int civc[4] = { LBLUE, LGREEN, WHITE, GRAY }; e->color = civc[rnd(0, 3)]; }
+            if (type == E_CIVIL) e->color = rnd(0, 3);
             break;
     }
 }
@@ -371,7 +243,9 @@ static void spawn_wave(void)
     w[E_SPITTER] = (G.sector > 1 || G.tier > 1) ? 12 + 3 * s : 6;
     w[E_HAULER] = 5 + 2 * s; w[E_WASP] = (G.sector > 1 || G.tier > 1) ? 8 + 2 * s : 0;
     for (t = 0; t < E_TYPES; t++) total += w[t];
+    swap_dice(&g_wave_seed);
     r = rnd(0, total - 1);
+    swap_dice(&g_wave_seed);
     for (t = 0; t < E_TYPES; t++) { if (r < w[t]) break; r -= w[t]; }
     if (t == E_SCRAPPER && chance(0.35f + 0.1f * s)) spawn_enemy(E_SCRAPPER);   /* bikes run in pairs */
     spawn_enemy(t);
@@ -414,28 +288,41 @@ static void fire(int kind, float x, float y, float vx, float vy, int dmg)
     }
 }
 
-static void kill_ent(Ent *e, int how)
+/* who did it: you, one of your traps (caltrops, EMP: a bonus), or not you */
+enum { BY_PLAYER, BY_TRAP, BY_GANG };
+
+static void kill_ent(Ent *e, int by)
 {
     int bonus = 0;
-    boom_at(e->x + e->w / 2.0f, e->y + e->h / 2.0f, e->w > 2);
-    if (e->type == E_CIVIL) {
-        add_score(-500);
-        G.chain = 1; G.chainT = 0;
-        message("CIVILIAN DOWN  -500", ATTR(WHITE, RED), 2.0f);
-    } else if (e->type != E_JUGG) {
+    float cx = e->x + e->w / 2.0f, cy = e->y + e->h / 2.0f;
+    int type = e->type;
+    boom_at(cx, cy, e->w > 2 ? 1 : 2);
+    if (type == E_CIVIL) {
+        if (by != BY_GANG) {                 /* a Wasp's mine isn't your fault */
+            add_score(-500);
+            G.chain = 1; G.chainT = 0;
+            message("CIVILIAN DOWN  -500", ATTR(WHITE, RED), 2.0f);
+            fx(FX_CIVILIAN, cx, cy, -500);
+        }
+    } else if (type != E_JUGG) {
+        long pts;
         G.kills++;
-        if (G.chainT > 0 && G.chain < 8) G.chain++;
+        if (G.chainT > 0 && G.chain < 8) { G.chain++; fx(FX_CHAIN, cx, cy, G.chain); }
+        if (G.chain > G.bestChain) G.bestChain = G.chain;
         G.chainT = 4.0f;
-        if (how == 1) bonus = 100;      /* spun out by caltrops / EMP */
-        add_score((long)(ENT_PTS[e->type] + bonus) * G.chain * G.tier);
-        if (e->type == E_HAULER) {      /* haulers carry supplies */
+        if (by == BY_TRAP) bonus = 100;
+        pts = (long)(ENT_PTS[type] + bonus) * G.chain * G.tier;
+        add_score(pts);
+        fx(FX_KILL, cx, cy, pts);
+        if (type == E_HAULER) {              /* haulers carry supplies */
             int i;
             for (i = 0; i < MAX_PICK; i++) if (!G.pick[i].on) {
                 Pick *p = &G.pick[i];
-                int yy = (int)(e->y + e->h / 2.0f);
+                int yy = (int)cy;
                 static const int loot[] = { P_FUEL, P_REPAIR, P_ROCKET, P_EMP, P_SHIELD };
-                if (yy < 1 || yy > SCR_H) break;
-                p->on = 1; p->kind = loot[rnd(0, 4)]; p->x = (int)e->x + 1; p->wy = g_base + (SCR_H - yy); p->fall = 0;
+                if (yy < 1) yy = 1;
+                if (yy > SCR_H) break;
+                p->on = 1; p->kind = loot[rnd(0, 4)]; p->x = cell(e->x) + 1; p->wy = g_base + (SCR_H - yy); p->fall = 0;
                 break;
             }
         }
@@ -443,14 +330,14 @@ static void kill_ent(Ent *e, int how)
     e->type = E_NONE;
 }
 
-static void hurt_ent(Ent *e, int dmg)
+static void hurt_ent(Ent *e, int dmg, int by)
 {
-    if (e->type == E_NONE) return;
+    if (e->type == E_NONE || e->dying) return;
     e->hp -= dmg; e->flash = 0.12f;
     if (e->hp <= 0) {
-        if (e->type == E_JUGG) { if (!e->dying) { e->dying = 1; e->t = 0; } e->hp = 0; return; }   /* boss dies in stages */
-        kill_ent(e, 0);
-    }
+        if (e->type == E_JUGG) { e->dying = 1; e->t = 0; e->hp = 0; return; }   /* the boss dies in stages */
+        kill_ent(e, by);
+    } else fx(FX_CLANG, e->x + e->w / 2.0f, e->y + e->h / 2.0f, 0);
 }
 
 static void wreck_player(const char *why);
@@ -463,6 +350,7 @@ static void hurt_player(float dmg, const char *why)
         float soak = dmg < G.shield ? dmg : G.shield;
         G.shield -= soak; dmg -= soak;
     }
+    if (dmg > 2) fx(FX_HURT, G.fx + 1.5f, PY + 1.5f, (long)dmg);
     G.armor -= dmg;
     if (G.armor <= 0) wreck_player(why);
 }
@@ -474,6 +362,7 @@ static void wreck_player(const char *why)
     G.armor = 0;
     G.dead = 2.2f;
     G.lives--;
+    fx(FX_WRECK, G.fx + 1.5f, PY + 1.5f, 0);
     boom_at(G.px + 1.0f, PY + 1.0f, 1);
     boom_at(G.px + 0.0f, PY + 0.0f, 0);
     boom_at(G.px + 2.0f, PY + 2.0f, 0);
@@ -490,6 +379,8 @@ static void respawn_player(void)
     if (G.lives <= 0) { G.over = 1; return; }
     G.px = (rw->l + rw->r) / 2 - 1;
     if (rw->ml >= 0) G.px = rw->l + 2;
+    G.fx = (float)G.px;
+    fx(FX_RESPAWN, G.fx, PY, 0);
     G.armor = 100; G.invuln = 3.0f; G.spd = 14; G.heat = 0; G.overheat = 0;
     if (G.fuel < 30) G.fuel = 30;
     for (i = 0; i < MAX_ENT; i++) {
@@ -511,26 +402,29 @@ static void use_special(void)
     if (G.dead > 0) return;
     if (G.ammo[G.sel] <= 0) {
         for (i = 1; i <= SP_COUNT; i++) if (G.ammo[(G.sel + i) % SP_COUNT] > 0) { G.sel = (G.sel + i) % SP_COUNT; break; }
-        if (G.ammo[G.sel] <= 0) { message("NO SPECIALS - GRAB AIRDROPS", ATTR(WHITE, BLUE), 1.5f); return; }
+        if (G.ammo[G.sel] <= 0) { fx(FX_NONE, 0, 0, 0); message("NO SPECIALS - GRAB AIRDROPS", ATTR(WHITE, BLUE), 1.5f); return; }
     }
     G.ammo[G.sel]--;
     switch (G.sel) {
         case SP_ROCKET:
             fire(S_ROCKET, G.px + 1.0f, PY - 1.0f, 0, -30, 4);
+            fx(FX_ROCKET, G.fx + 1.5f, PY - 1.0f, 0);
             break;
         case SP_CALTROP:
             for (i = 0; i < MAX_HAZ; i++) if (!G.haz[i].on) {
                 G.haz[i].on = 1; G.haz[i].kind = H_CALTROP; G.haz[i].x = G.px; G.haz[i].w = 3;
                 G.haz[i].wy = g_base + (SCR_H - (PY + 4));
+                fx(FX_CALTROP, G.fx, PY + 4, 0);
                 break;
             }
             break;
         case SP_EMP:
             G.emp = 0.6f;
+            fx(FX_EMP, G.fx + 1.5f, PY + 1.5f, 0);
             for (i = 0; i < MAX_ENT; i++) {
                 Ent *e = &G.ent[i];
-                if (e->type == E_NONE || e->y > SCR_H || e->y + e->h < 1) continue;
-                if (e->type == E_JUGG) { hurt_ent(e, 6); e->cd += 2.5f; continue; }
+                if (e->type == E_NONE || e->type == E_CIVIL || e->y > SCR_H || e->y + e->h < 1) continue;   /* gang vehicles only */
+                if (e->type == E_JUGG) { hurt_ent(e, 6, BY_PLAYER); e->cd += 2.5f; continue; }
                 e->stun = 3.0f; e->vx = frnd() < 0.5f ? -7.0f : 7.0f;
                 if (e->type == E_WASP) e->vx = 0;
             }
@@ -539,6 +433,7 @@ static void use_special(void)
             break;
         case SP_NITRO:
             G.nitro = 3.0f;
+            fx(FX_NITRO, G.fx, PY, 0);
             message("NITRO!", ATTR(WHITE, BROWN), 1.0f);
             break;
     }
@@ -548,9 +443,10 @@ static void fire_cannon(void)
 {
     if (G.dead > 0 || G.fireCd > 0 || G.overheat) return;
     fire(S_CANNON, G.px + 1.0f, PY - 1.0f, 0, -42, 1);
-    G.fireCd = 0.11f;
+    G.fireCd = 0.14f + (G.fireCd > -0.05f ? G.fireCd : 0);      /* the same rate at any frame rate */
+    fx(FX_CANNON, G.fx + 1.5f, PY - 0.5f, 0);
     G.heat += 7;
-    if (G.heat >= 100) { G.heat = 100; G.overheat = 1; message("CANNON OVERHEATED", ATTR(YELLOW, RED), 1.2f); }
+    if (G.heat >= 100) { G.heat = 100; G.overheat = 1; fx(FX_OVERHEAT, 0, 0, 0); message("CANNON OVERHEATED", ATTR(YELLOW, RED), 1.2f); }
 }
 
 /* ------------------------------------------------------------------ */
@@ -558,20 +454,20 @@ static void fire_cannon(void)
 /* ------------------------------------------------------------------ */
 static int boxes_touch(float ax, float ay, int aw, int ah, float bx, float by, int bw, int bh)
 {
-    int ax0 = (int)floorf(ax), ay0 = (int)floorf(ay), bx0 = (int)floorf(bx), by0 = (int)floorf(by);
+    int ax0 = cell(ax), ay0 = cell(ay), bx0 = cell(bx), by0 = cell(by);
     return ax0 < bx0 + bw && bx0 < ax0 + aw && ay0 < by0 + bh && by0 < ay0 + ah;
 }
 
 static void keep_on_road(Ent *e)
 {
-    int y = (int)floorf(e->y + e->h / 2.0f), x = (int)floorf(e->x);
+    int y = (int)floorf(e->y + e->h / 2.0f), x = cell(e->x);
     Row *rw;
     if (y < 1 || y > SCR_H) return;
     rw = row_y(y);
     if (x < rw->l) e->x = (float)rw->l;
     if (x + e->w - 1 > rw->r) e->x = (float)(rw->r - e->w + 1);
     if (rw->ml >= 0) {
-        x = (int)floorf(e->x);
+        x = cell(e->x);
         if (x <= rw->mr && x + e->w - 1 >= rw->ml) {
             if (x + e->w / 2 < (rw->ml + rw->mr) / 2) e->x = (float)(rw->ml - e->w);
             else e->x = (float)(rw->mr + 1);
@@ -581,7 +477,7 @@ static void keep_on_road(Ent *e)
 
 static int ent_off_road(const Ent *e)
 {
-    int y = (int)floorf(e->y + e->h / 2.0f), x = (int)floorf(e->x), k;
+    int y = (int)floorf(e->y + e->h / 2.0f), x = cell(e->x), k;
     Row *rw;
     if (y < 1 || y > SCR_H) return 0;
     rw = row_y(y);
@@ -603,6 +499,7 @@ static void update_boss(Ent *e, float dt)
             for (i = 0; i < 4; i++) boom_at(e->x + 1 + i * 2, e->y + 1 + (i & 1), 1);
             add_score(bonus);
             G.bosses++;
+            fx(FX_BOSSDOWN, e->x + 4.5f, e->y + 2, bonus);
             snprintf(m, sizeof m, "JUGGERNAUT DOWN  +%ld", bonus);
             message(m, ATTR(BLACK, YELLOW), 3.0f);
             e->type = E_NONE;
@@ -620,13 +517,16 @@ static void update_boss(Ent *e, float dt)
         float rate = 1.3f - 0.12f * (G.sector - 1) - 0.15f * (G.tier - 1);
         if (rate < 0.55f) rate = 0.55f;
         e->cd = rate;
+        fx(FX_BOSSGUN, e->x + 4, e->y + 4, 0);
         fire(S_BOSS, e->x + 1, e->y + 3.5f, -5, 16, 12);
         fire(S_BOSS, e->x + 7, e->y + 3.5f, 5, 16, 12);
         fire(S_BOSS, e->x + 4, e->y + 4, 0, 18, 12);
     }
-    e->state++;                                        /* used as a frame counter for launches */
-    if (e->state % 110 == 0 && count_ents() < 6) {     /* launch bikes every ~5.5 s */
+    e->launch += dt; e->lay += dt;
+    if (e->launch >= 5.5f) {                           /* bikes, every 5.5 s */
         int side;
+        e->launch = 0;
+        if (count_ents() < 6)
         for (side = 0; side < 2; side++) {
             Ent *b = new_ent(E_SCRAPPER);
             if (!b) break;
@@ -634,12 +534,14 @@ static void update_boss(Ent *e, float dt)
             keep_on_road(b);
         }
     }
-    if (e->state % 160 == 80) {                        /* mine drop */
+    if (e->lay >= 8.0f) {                              /* a mine every 8 s */
         int i;
+        e->lay = 0;
         for (i = 0; i < MAX_HAZ; i++) if (!G.haz[i].on) {
             G.haz[i].on = 1; G.haz[i].kind = H_MINE; G.haz[i].w = 1;
             G.haz[i].x = (int)e->x + rnd(0, 8);
             G.haz[i].wy = g_base + (SCR_H - (int)(e->y + 4));
+            fx(FX_MINELAID, (float)G.haz[i].x, e->y + 4, 0);
             break;
         }
     }
@@ -658,11 +560,11 @@ static void update_ent(Ent *e, float dt)
         e->stun -= dt;
         if (e->type == E_WASP) {
             e->y += 6 * dt;
-            if (e->stun <= 0 || e->y > SCR_H) { kill_ent(e, 1); return; }
+            if (e->stun <= 0 || e->y > SCR_H) { kill_ent(e, e->type == E_CIVIL ? BY_PLAYER : BY_TRAP); return; }
         } else {
             e->spd += (G.spd * 0.4f - e->spd) * dt;
             e->x += e->vx * dt;
-            if (ent_off_road(e)) { kill_ent(e, 1); return; }
+            if (ent_off_road(e)) { kill_ent(e, e->type == E_CIVIL ? BY_PLAYER : BY_TRAP); return; }
         }
         e->y += (G.spd - e->spd) * dt;
         return;
@@ -679,7 +581,7 @@ static void update_ent(Ent *e, float dt)
                 float dy = (e->y + 1) - (PY + 1);
                 e->spd = G.spd + clampf(dy * 1.5f, -4, 9);
                 if (fabsf(dy) < 3) e->vx = clampf(pcx - ecx, -1, 1) * 9;
-                else e->vx = clampf(pcx - ecx, -1, 1) * 4 + (frnd() - 0.5f) * 10;
+                else e->vx = clampf(pcx - ecx, -1, 1) * 4 + sinf(e->t * 6 + (float)(e->id % 7)) * 4;
             } else { e->spd = G.spd + 10; e->vx = sinf(e->t * 3) * 6; }
             e->x += e->vx * dt;
             break;
@@ -689,7 +591,7 @@ static void update_ent(Ent *e, float dt)
                 float side = ecx < pcx ? -4.5f : 4.5f;
                 e->spd = G.spd + clampf(dy * 1.2f, -5, 7);
                 e->vx = clampf((pcx + side) - ecx, -1, 1) * 8;
-                if (fabsf(dy) < 1.2f && fabsf(pcx - ecx) < 6) { e->state = 1; e->cd = 0.5f; }
+                if (fabsf(dy) < 1.2f && fabsf(pcx - ecx) < 6) { e->state = 1; e->cd = 0.5f; fx(FX_SPIN, ecx, e->y, 1); }
                 if (e->t > 9) e->state = 2;
             } else if (e->state == 1) {                 /* slam */
                 e->spd = G.spd;
@@ -707,6 +609,7 @@ static void update_ent(Ent *e, float dt)
             e->cd -= dt;
             if (e->cd <= 0 && e->y > 0 && e->y < PY - 3) {
                 e->cd = 1.6f - 0.1f * (G.sector - 1) - (G.mode == MODE_HARD ? 0.3f : 0);
+                fx(FX_SPIT, e->x + 1, e->y + 2, 0);
                 fire(S_ENEMY, e->x + 1, e->y + 2, clampf((pcx - ecx) * 0.6f, -4, 4), 15, 8);
             }
             break;
@@ -730,6 +633,7 @@ static void update_ent(Ent *e, float dt)
                     if (!on_road(rw, x)) break;
                     G.haz[i].on = 1; G.haz[i].kind = H_MINE; G.haz[i].w = 1; G.haz[i].x = x;
                     G.haz[i].wy = g_base + (SCR_H - yy);
+                    fx(FX_MINELAID, (float)x, (float)yy, 0);
                     break;
                 }
             }
@@ -748,22 +652,27 @@ static void player_offroad(float dt)
         for (k = 0; k < 3; k++) if (!on_road(rw, G.px + k)) off++;
     }
     if (!on_road(mid, G.px + 1)) centerOff = 1;
+    G.offroad = off;
     if (!off) return;
     switch (mid->terr) {
         case TR_BRIDGE:
             if (centerOff && !(mid->ml >= 0 && G.px + 1 >= mid->ml && G.px + 1 <= mid->mr)) {
-                G.invuln = 0; G.shield = 0; wreck_player("OVER THE RAIL"); return;
+                G.invuln = 0; G.shield = 0; fx(FX_SPLASH, G.fx + 1.5f, PY + 1.5f, 0); wreck_player("OVER THE RAIL"); return;
             }
             /* fall through */
         case TR_CITY:
             if (G.wallCd <= 0) {
+                fx(FX_WALL, G.fx + 1.5f, PY + 1.5f, 0);
                 hurt_player(10, "HIT THE WALL");
                 G.spd *= 0.65f; G.wallCd = 0.35f;
             }
             {   /* push back onto the road */
                 int target = (mid->l + mid->r) / 2 - 1;
                 if (mid->ml >= 0) target = (G.px + 1 < (mid->ml + mid->mr) / 2) ? mid->ml - 4 : mid->mr + 2;
-                G.px += G.px < target ? 1 : -1;
+                float step = 20.0f * dt;
+                if (fabsf((float)target - G.fx) < step) G.fx = (float)target;
+                else G.fx += G.fx < (float)target ? step : -step;
+                G.px = cell(G.fx);
             }
             break;
         default:
@@ -774,7 +683,7 @@ static void player_offroad(float dt)
     }
 }
 
-static int boss_hp(void)
+int boss_hp(void)
 {
     int hp = 75 + 20 * (G.sector - 1) + 45 * (G.tier - 1);
     return G.mode == MODE_EASY ? hp * 3 / 4 : G.mode == MODE_HARD ? hp * 5 / 4 : hp;
@@ -782,6 +691,7 @@ static int boss_hp(void)
 
 static void next_sector(void)
 {
+    fx(FX_SECTOR, 0, 0, 0);
     G.sector++;
     if (G.sector > 4) {
         char m[60];
@@ -829,12 +739,14 @@ static void update(float dt)
     /* scroll the road */
     {
         float spd = G.spd + (G.nitro > 0 ? 12 : 0);
+        float fuel0 = G.fuel;
         rows = spd * dt;
         G.dist += rows;
         g_base = (long)G.dist;
         if (G.dead <= 0) {
             G.sectorDist += rows;
             G.fuel -= rows * (0.030f + 0.004f * G.tier) * (G.nitro > 0 ? 1.6f : 1.0f);
+            if (fuel0 >= 25 && G.fuel < 25) fx(FX_LOWFUEL, 0, 0, 0);
             while ((long)G.dist > G.rowsScored) {
                 G.rowsScored++;
                 add_score((long)G.tier * (G.spd >= 20 ? 2 : 1));
@@ -845,13 +757,13 @@ static void update(float dt)
                 G.fuel = 55;
             }
         }
-        if (G.nitro > 0) G.spd = G.spd < SPD_MAX ? G.spd : SPD_MAX;
     }
 
     /* sector / boss flow */
     if (G.bossPhase == 0 && G.sectorDist >= SECTOR_LEN + 150L * (G.tier - 1)) {
         G.bossPhase = 1; G.bossT = 3.5f;
         gen.straight = 1;
+        fx(FX_WARN, 0, 0, 0);
         message("!! JUGGERNAUT INBOUND !!", ATTR(YELLOW, RED), 3.5f);
     } else if (G.bossPhase == 1) {
         G.bossT -= dt;
@@ -860,7 +772,9 @@ static void update(float dt)
             if (b) {
                 b->hp = boss_hp();
                 b->x = PF_W / 2.0f - 4; b->y = -5; b->spd = G.spd - 6; b->cd = 2.0f; b->ty = 2;
+                b->lay = 4.0f;
                 G.bossPhase = 2;
+                fx(FX_BOSS, 0, 0, 0);
             }
         }
     } else if (G.bossPhase == 3) {
@@ -898,10 +812,11 @@ static void update(float dt)
             boxes_touch(e->x, e->y, e->w, e->h, (float)G.px, (float)PY, 3, 3)) {
             static const float CONTACT[E_TYPES] = { 0, 10, 22, 14, 30, 0, 8, 40 };
             e->hitcd = 0.5f;
-            if (G.nitro > 0) hurt_ent(e, 5);
+            fx(FX_CRASH, (e->x + e->w / 2.0f + G.fx + 1.5f) / 2, (e->y + e->h / 2.0f + PY + 1.5f) / 2, e->type);
+            if (G.nitro > 0) hurt_ent(e, 5, BY_PLAYER);
             else {
                 hurt_player(CONTACT[e->type], e->type == E_CIVIL ? "CAUSED A PILEUP" : "RUN DOWN BY THE GANGS");
-                hurt_ent(e, e->type == E_JUGG ? 2 : 1);
+                hurt_ent(e, e->type == E_JUGG ? 2 : 1, BY_PLAYER);
             }
             if (e->type != E_NONE && e->type != E_JUGG) {   /* bounce apart */
                 float push = (e->x + e->w / 2.0f) < (G.px + 1.0f) ? -2.0f : 2.0f;
@@ -911,6 +826,17 @@ static void update(float dt)
                 keep_on_road(e);
             }
         }
+    }
+
+    /* vehicles don't drive through each other: the lighter one gives way */
+    for (i = 0; i < MAX_ENT; i++) for (j = 0; j < MAX_ENT; j++) {
+        Ent *a = &G.ent[i], *b = &G.ent[j];
+        if (i == j || a->type == E_NONE || b->type == E_NONE || a->type == E_WASP || b->type == E_WASP || a->type == E_JUGG) continue;
+        if (a->w * a->h > b->w * b->h || (a->w * a->h == b->w * b->h && i > j)) continue;
+        if (!boxes_touch(a->x, a->y, a->w, a->h, b->x, b->y, b->w, b->h)) continue;
+        a->x += (a->x + a->w / 2.0f < b->x + b->w / 2.0f ? -9.0f : 9.0f) * dt;
+        a->y += (a->y + a->h / 2.0f < b->y + b->h / 2.0f ? -3.0f : 3.0f) * dt;
+        keep_on_road(a);
     }
 
     /* shots */
@@ -946,10 +872,11 @@ static void update(float dt)
                             for (n = 0; n < MAX_ENT; n++) {     /* splash */
                                 Ent *o = &G.ent[n];
                                 if (o != e && o->type != E_NONE && o->type != E_CIVIL &&
-                                    fabsf(o->x + o->w / 2.0f - s->x) < 4 && fabsf(o->y + o->h / 2.0f - s->y) < 3) hurt_ent(o, 1);
+                                    fabsf(o->x + o->w / 2.0f - s->x) < 4 && fabsf(o->y + o->h / 2.0f - s->y) < 3) hurt_ent(o, 1, BY_PLAYER);
                             }
                         }
-                        hurt_ent(e, s->dmg);
+                        fx(FX_HIT, s->x + 0.5f, s->y, e->type);
+                        hurt_ent(e, s->dmg, BY_PLAYER);
                         s->on = 0;
                         break;
                     }
@@ -969,7 +896,6 @@ static void update(float dt)
         if (!h->on) continue;
         y = (int)sy_of_wy((float)h->wy);
         if (y > SCR_H + 1) { h->on = 0; continue; }
-        if (h->kind == H_SCORCH) continue;
         if (h->kind == H_MINE && G.dead <= 0 && y >= PY && y <= PY + 2 && h->x >= G.px && h->x <= G.px + 2) {
             h->on = 0; boom_at((float)h->x, (float)y, 1);
             hurt_player(18, "HIT A MINE");
@@ -977,12 +903,13 @@ static void update(float dt)
         }
         for (j = 0; j < MAX_ENT; j++) {
             Ent *e = &G.ent[j];
-            if (e->type == E_NONE || e->type == E_WASP || e->type == E_JUGG) continue;
+            if (e->type == E_NONE || e->type == E_WASP || e->type == E_JUGG || e->stun > 2) continue;
             if (boxes_touch((float)h->x, (float)y, h->w, 1, e->x, e->y, e->w, e->h)) {
                 if (h->kind == H_CALTROP) {
                     e->stun = 2.5f; e->vx = (e->x < h->x) ? -8.0f : 8.0f;
-                    hurt_ent(e, 1);
-                } else { boom_at((float)h->x, (float)y, 1); hurt_ent(e, 3); }
+                    fx(FX_SPIN, e->x + e->w / 2.0f, e->y, 0);
+                    hurt_ent(e, 1, BY_TRAP);
+                } else { boom_at((float)h->x, (float)y, 1); hurt_ent(e, 3, BY_GANG); }
                 h->on = 0;
                 break;
             }
@@ -997,7 +924,7 @@ static void update(float dt)
         if (p->fall > 0) { p->fall -= dt; continue; }
         y = (int)sy_of_wy((float)p->wy);
         if (y > SCR_H) { p->on = 0; continue; }
-        if (G.dead <= 0 && y >= PY && y <= PY + 2 && p->x >= G.px && p->x <= G.px + 2) {
+        if (G.dead <= 0 && y >= PY - 1 && y <= PY + 3 && p->x >= G.px - 1 && p->x <= G.px + 3) {      /* a crate is about as wide as the rig */
             switch (p->kind) {
                 case P_FUEL:    G.fuel = G.fuel + 40 > 100 ? 100 : G.fuel + 40; break;
                 case P_REPAIR:  G.armor = G.armor + 30 > 100 ? 100 : G.armor + 30; break;
@@ -1009,6 +936,7 @@ static void update(float dt)
             }
             for (j = 0; j < SP_COUNT; j++) if (G.ammo[j] > 9) G.ammo[j] = 9;
             add_score(50L * G.tier);
+            fx(p->kind == P_SHIELD ? FX_SHIELD : FX_PICK, (float)p->x, (float)y, p->kind);
             message(PICK_NAME[p->kind], PICK_AT[p->kind], 1.2f);
             p->on = 0;
         }
@@ -1016,177 +944,75 @@ static void update(float dt)
 
     for (i = 0; i < MAX_BOOM; i++) if (G.boom[i].on) {
         G.boom[i].t += dt;
-        if (G.boom[i].t > (G.boom[i].big ? 0.8f : 0.45f)) G.boom[i].on = 0;
+        if (G.boom[i].t > (G.boom[i].big == 1 ? 0.8f : 0.45f)) G.boom[i].on = 0;
     }
 
     if (G.dead <= 0) player_offroad(dt);
 }
 
 /* ------------------------------------------------------------------ */
-/*  Drawing                                                            */
+/*  Events: to the ears and the HD view                                */
 /* ------------------------------------------------------------------ */
-static void bar(int x, int y, int width, float frac, uint8_t on, uint8_t off)
+static int s_hd;
+static float s_quiet[SFX_COUNT];         /* no sound twice in one moment */
+
+static void say(int sfx, float gap)
 {
-    int i, n = (int)(frac * width + 0.5f);
-    for (i = 0; i < width; i++) scr_putc(x + i, y, i < n ? 0xDB : 0xB0, i < n ? on : off);
+    if (G.clock < s_quiet[sfx]) return;
+    s_quiet[sfx] = G.clock + gap;
+    snd_sfx(sfx);
 }
 
-static void draw_hud(void)
+static void music_for_now(void)
 {
-    int i, y;
-    char buf[40];
-    float prog;
-    uint8_t lab = ATTR(DGRAY, BLACK), val = ATTR(WHITE, BLACK);
-
-    scr_fill(PF_W + 1, 1, SCR_W - PF_W, SCR_H, ' ', ATTR(GRAY, BLACK));
-    for (y = 1; y <= SCR_H; y++) scr_putc(PF_W + 1, y, 0xB3, ATTR(DGRAY, BLACK));
-
-    scr_put(HUD_X + 1, 1, "\xDC\xDC ASHLINE \xDC\xDC", ATTR(YELLOW, BLACK));
-    scr_put(HUD_X + 1, 2, "HIGHWAY WARDEN", ATTR(BROWN, BLACK));
-
-    scr_put(HUD_X, 4, "SCORE", lab);   scr_printf(HUD_X + 7, 4, val, "%9ld", G.score);
-    scr_put(HUD_X, 5, "BEST", lab);    scr_printf(HUD_X + 7, 5, ATTR(GRAY, BLACK), "%9ld", G.score > G.hiscore ? G.score : G.hiscore);
-    scr_put(HUD_X, 6, "CHAIN", lab);
-    if (G.chain > 1) {
-        scr_printf(HUD_X + 7, 6, ATTR(LMAGENTA, BLACK), "x%d", G.chain);
-        bar(HUD_X + 10, 6, 6, G.chainT / 4.0f, ATTR(MAGENTA, BLACK), ATTR(DGRAY, BLACK));
-    } else scr_put(HUD_X + 7, 6, "x1", ATTR(DGRAY, BLACK));
-
-    scr_put(HUD_X, 8, "ARMOR", lab);
-    bar(HUD_X + 7, 8, 12, G.armor / 100.0f, G.armor > 50 ? ATTR(LGREEN, BLACK) : G.armor > 25 ? ATTR(YELLOW, BLACK) : ATTR(LRED, BLACK), ATTR(DGRAY, BLACK));
-    if (G.shield > 0) { scr_put(HUD_X, 9, "SHIELD", lab); bar(HUD_X + 7, 9, 12, G.shield / 40.0f, ATTR(LCYAN, BLACK), ATTR(DGRAY, BLACK)); }
-    scr_put(HUD_X, 10, "FUEL", lab);
-    bar(HUD_X + 7, 10, 12, G.fuel / 100.0f, G.fuel > 25 ? ATTR(YELLOW, BLACK) : ((int)(G.clock * 4) & 1) ? ATTR(LRED, BLACK) : ATTR(RED, BLACK), ATTR(DGRAY, BLACK));
-    scr_put(HUD_X, 11, "HEAT", lab);
-    bar(HUD_X + 7, 11, 12, G.heat / 100.0f, G.overheat ? ATTR(LRED, BLACK) : ATTR(BROWN, BLACK), ATTR(DGRAY, BLACK));
-    scr_put(HUD_X, 12, "SPEED", lab);
-    scr_printf(HUD_X + 7, 12, G.nitro > 0 ? ATTR(YELLOW, BLACK) : val, "%3d km/h", (int)((G.spd + (G.nitro > 0 ? 12 : 0)) * 7));
-    scr_put(HUD_X, 13, "RIGS", lab);
-    for (i = 0; i < 6; i++) scr_putc(HUD_X + 7 + i * 2, 13, i < G.lives ? 0xFE : ' ', ATTR(LCYAN, BLACK));
-
-    scr_put(HUD_X, 15, "SPECIAL  [X]", lab);
-    for (i = 0; i < SP_COUNT; i++) {
-        int sel = i == G.sel;
-        uint8_t a = sel ? ATTR(BLACK, CYAN) : G.ammo[i] ? ATTR(GRAY, BLACK) : ATTR(DGRAY, BLACK);
-        snprintf(buf, sizeof buf, "%c%-9s %d ", sel ? 0x10 : ' ', SPECIAL_NAME[i], G.ammo[i]);
-        scr_put(HUD_X, 16 + i, buf, a);
-    }
-
-    snprintf(buf, sizeof buf, "SECTOR %d-%d", G.tier, G.sector);
-    scr_put(HUD_X, 21, buf, ATTR(LCYAN, BLACK));
-    scr_put(HUD_X, 22, SECTOR_NAMES[G.sector - 1], ATTR(CYAN, BLACK));
-    prog = G.bossPhase ? 1.0f : G.sectorDist / (float)(SECTOR_LEN + 150L * (G.tier - 1));
-    bar(HUD_X, 23, 15, prog, G.bossPhase ? ATTR(LRED, BLACK) : ATTR(CYAN, BLACK), ATTR(DGRAY, BLACK));
-    scr_putc(HUD_X + 16, 23, 0xEA, G.bossPhase ? ATTR(LRED, BLACK) : ATTR(DGRAY, BLACK));
-    scr_put(HUD_X, 24, "P pause  Q quit", ATTR(DGRAY, BLACK));
+    static const int T[4] = { MUS_DUSTBOWL, MUS_RUSTCITY, MUS_SPILLWAY, MUS_BLACKPINE };
+    snd_music(G.bossPhase == 1 || G.bossPhase == 2 ? MUS_BOSS : T[G.sector - 1]);
 }
 
-static void draw(void)
+static void fx(int kind, float x, float y, long v)
 {
-    int x, y, i;
-
-    for (y = 1; y <= SCR_H; y++) {
-        long w = g_base + (SCR_H - y);
-        Row *rw = row_w(w);
-        for (x = 1; x <= PF_W; x++) {
-            unsigned char ch; uint8_t at;
-            road_cell(rw, w, x, &ch, &at);
-            scr_putc(x, y, ch, at);
-        }
+    switch (kind) {
+        case FX_CANNON:   say(SFX_CANNON, 0.1f); break;
+        case FX_ROCKET:   say(SFX_ROCKET, 0.05f); break;
+        case FX_SPIT:     say(SFX_SPIT, 0.12f); break;
+        case FX_BOSSGUN:  say(SFX_BOSSGUN, 0.2f); break;
+        case FX_CLANG:    say(SFX_CLANG, 0.09f); break;
+        case FX_BOOM:     say(SFX_BOOM, 0.12f); break;
+        case FX_BIGBOOM:  say(SFX_BIGBOOM, 0.16f); break;
+        case FX_CIVILIAN: say(SFX_CIVILIAN, 0.3f); break;
+        case FX_CRASH:    say(SFX_CRASH, 0.15f); break;
+        case FX_WALL:     say(SFX_WALL, 0.25f); break;
+        case FX_SPIN:     say(SFX_SKID, 0.3f); break;
+        case FX_EMP:      say(SFX_EMP, 0.2f); break;
+        case FX_NITRO:    say(SFX_NITRO, 0.2f); break;
+        case FX_CALTROP:  say(SFX_CALTROP, 0.1f); break;
+        case FX_MINELAID: say(SFX_MINE, 0.2f); break;
+        case FX_PICK:     say(v == P_REPAIR ? SFX_REPAIR : v == P_FUEL ? SFX_FUEL : SFX_PICKUP, 0.1f); break;
+        case FX_SHIELD:   say(SFX_SHIELD, 0.1f); break;
+        case FX_NONE:     say(SFX_EMPTY, 0.2f); break;
+        case FX_SELECT:   say(SFX_SELECT, 0.04f); break;
+        case FX_OVERHEAT: say(SFX_OVERHEAT, 0.5f); break;
+        case FX_WRECK:    say(SFX_WRECK, 0.5f); break;
+        case FX_SPLASH:   say(SFX_SPLASH, 0.5f); break;
+        case FX_RESPAWN:  say(SFX_RESPAWN, 0.5f); break;
+        case FX_LOWFUEL:  say(SFX_LOWFUEL, 2.0f); break;
+        case FX_WARN:     say(SFX_WARN, 1.0f); snd_music(MUS_BOSS); break;
+        case FX_BOSS:     say(SFX_HORN, 1.0f); break;
+        case FX_BOSSDOWN: say(SFX_BOSSDOWN, 1.0f); break;
+        case FX_SECTOR:   say(SFX_SECTOR, 1.0f); break;
+        case FX_HURT:     say(SFX_HURT, 0.15f); break;
+        case FX_WASP:     say(SFX_WASP, 0.6f); break;
+        case FX_CHAIN:    say(SFX_CHAIN, 0.1f); break;
     }
-
-    for (i = 0; i < MAX_HAZ; i++) {
-        Haz *h = &G.haz[i];
-        int k;
-        if (!h->on) continue;
-        y = (int)sy_of_wy((float)h->wy);
-        for (k = 0; k < h->w; k++) {
-            uint8_t bg = (scr_attr(h->x + k, y) >> 4) & 7;
-            if (h->kind == H_MINE) scr_putc(h->x + k, y, '*', ATTR(((int)(G.clock * 4) & 1) ? LRED : RED, bg));
-            else if (h->kind == H_CALTROP) scr_putc(h->x + k, y, 0xFA, ATTR(WHITE, bg));
-            else scr_putc(h->x + k, y, 0xB0, ATTR(DGRAY, bg));
-        }
-    }
-
-    for (i = 0; i < MAX_PICK; i++) {
-        Pick *p = &G.pick[i];
-        if (!p->on) continue;
-        y = (int)sy_of_wy((float)p->wy);
-        if (p->fall > 0) {                               /* parachute coming down */
-            int yy = y - (int)(p->fall * 3) - 1;
-            scr_putc(p->x, yy - 1, 0xEF, ATTR(WHITE, (scr_attr(p->x, yy - 1) >> 4) & 7));   /* parachute */
-            scr_putc(p->x, yy, (unsigned char)PICK_CH[p->kind], PICK_AT[p->kind]);
-        } else scr_putc(p->x, y, (unsigned char)PICK_CH[p->kind], PICK_AT[p->kind]);
-    }
-
-    for (i = 0; i < MAX_ENT; i++) {
-        Ent *e = &G.ent[i];
-        int fg;
-        if (e->type == E_NONE) continue;
-        fg = e->flash > 0 ? WHITE : e->stun > 0 && ((int)(G.clock * 10) & 1) ? DGRAY : e->color;
-        draw_sprite(&SPRITES[e->type], (int)floorf(e->x), (int)floorf(e->y), fg);
-        if (e->type == E_JUGG && e->y >= 0) {           /* health bar under the boss */
-            int maxhp = boss_hp(), k, n;
-            n = e->hp * 9 / (maxhp > 0 ? maxhp : 1);
-            for (k = 0; k < 9; k++)
-                scr_putc((int)e->x + k, (int)e->y + 4, 0xDF, ATTR(k < n ? LRED : DGRAY, (scr_attr((int)e->x + k, (int)e->y + 4) >> 4) & 7));
-        }
-    }
-
-    for (i = 0; i < MAX_SHOT; i++) {
-        Shot *s = &G.shot[i];
-        int sx, sy;
-        uint8_t bg;
-        if (!s->on) continue;
-        sx = (int)floorf(s->x); sy = (int)floorf(s->y);
-        bg = (scr_attr(sx, sy) >> 4) & 7;
-        switch (s->kind) {
-            case S_CANNON: scr_putc(sx, sy, 0xB3, ATTR(YELLOW, bg)); break;
-            case S_ROCKET: scr_putc(sx, sy, 0xAD, ATTR(LRED, bg)); if (sy + 1 <= SCR_H) scr_putc(sx, sy + 1, 0xF9, ATTR(BROWN, (scr_attr(sx, sy + 1) >> 4) & 7)); break;
-            case S_ENEMY:  scr_putc(sx, sy, 0xF9, ATTR(LMAGENTA, bg)); break;
-            default:       scr_putc(sx, sy, 'o', ATTR(LRED, bg)); break;
-        }
-    }
-
-    if (G.dead <= 0) {
-        int blink = G.invuln > 0 && ((int)(G.clock * 8) & 1);
-        int fg = blink ? DGRAY : G.nitro > 0 ? YELLOW : G.shield > 0 ? LCYAN : -1;
-        draw_sprite(&SP_PLAYER, G.px, PY, fg);
-        if (G.nitro > 0 && ((int)(G.clock * 12) & 1)) {
-            scr_putc(G.px, PY + 3, 0xB1, ATTR(YELLOW, (scr_attr(G.px, PY + 3) >> 4) & 7));
-            scr_putc(G.px + 2, PY + 3, 0xB1, ATTR(LRED, (scr_attr(G.px + 2, PY + 3) >> 4) & 7));
-        }
-    }
-
-    for (i = 0; i < MAX_BOOM; i++) {
-        static const unsigned char gl[4] = { 0xDB, 0xB2, 0xB1, 0xB0 };
-        static const int col[4] = { YELLOW, LRED, RED, DGRAY };
-        Boom *b = &G.boom[i];
-        float life;
-        int ph, bx, by;
-        if (!b->on) continue;
-        life = b->big ? 0.8f : 0.45f;
-        ph = (int)(b->t / life * 4); if (ph > 3) ph = 3;
-        bx = (int)floorf(b->x); by = (int)floorf(sy_of_wy(b->wy));
-        if (b->big) {
-            int dx, dy;
-            for (dy = -1; dy <= 1; dy++) for (dx = -2; dx <= 2; dx++) {
-                int p2 = ph + (abs(dx) + abs(dy) > 1 ? 1 : 0);
-                if (p2 > 3 || bx + dx > PF_W) continue;
-                scr_putc(bx + dx, by + dy, gl[p2], ATTR(col[p2], (scr_attr(bx + dx, by + dy) >> 4) & 7));
-            }
-        } else if (bx <= PF_W) scr_putc(bx, by, gl[ph], ATTR(col[ph], (scr_attr(bx, by) >> 4) & 7));
-    }
-
-    if (G.msgT > 0) {
-        int len = (int)strlen(G.msg) + 2;
-        int mx = (PF_W - len) / 2 + 1;
-        scr_putc(mx, 3, ' ', G.msgAttr);
-        scr_put(mx + 1, 3, G.msg, G.msgAttr);
-        scr_putc(mx + len - 1, 3, ' ', G.msgAttr);
-    }
-    draw_hud();
+    if (s_hd) view_hd_event(kind, x, y, v);
 }
+
+float sector_progress(void)
+{
+    float p = G.sectorDist / (float)(SECTOR_LEN + 150L * (G.tier - 1));
+    return G.bossPhase || p > 1 ? 1.0f : p;
+}
+int show_kmh(void) { return (int)((G.spd + (G.nitro > 0 ? 12 : 0)) * 7); }
 
 /* ------------------------------------------------------------------ */
 /*  Dialogs during play                                                */
@@ -1202,6 +1028,7 @@ static int popup(const char *title, const char *line, int yesno)
     for (;;) {
         if (!term_online()) { G.hangup = 1; return 1; }
         k = term_key(500);
+        snd_poll();
         if (k == KEY_NONE) continue;
         if (!yesno) return 1;
         if (k == 'Y') return 1;
@@ -1209,12 +1036,57 @@ static int popup(const char *title, const char *line, int yesno)
     }
 }
 
+/* arrows, WASD, the keypad */
+static int game_dir(int k)
+{
+    switch (k) {
+        case 'W': case '8': return KEY_UP;
+        case 'S': case '2': return KEY_DOWN;
+        case 'A': case '4': return KEY_LEFT;
+        case 'D': case '6': return KEY_RIGHT;
+    }
+    return term_dir(k);
+}
+
+static void steer(float d)
+{
+    G.fx = clampf(G.fx + d, 1, PF_W - 2);
+    G.px = cell(G.fx);
+}
+
+/* held keys and the gamepad: the terminal tells when they are let go */
+static float s_held_for;
+static void held_controls(float dt)
+{
+    int dir = term_held(HOLD_RIGHT) - term_held(HOLD_LEFT);
+    float stick = term_stick();
+    if (G.dead > 0) { s_held_for = 0; return; }
+    if (dir) {
+        s_held_for += dt;
+        steer((float)dir * (s_held_for < 0.12f ? 15.0f : 25.0f) * dt);
+    } else { s_held_for = 0; if (stick != 0) steer(stick * 27.0f * dt); }
+    G.steer = dir ? dir : stick < -0.3f ? -1 : stick > 0.3f ? 1 : 0;
+    if (term_held(HOLD_UP)) G.spd = clampf(G.spd + 15 * dt, SPD_MIN, SPD_MAX);
+    if (term_held(HOLD_DOWN)) G.spd = clampf(G.spd - 26 * dt, SPD_MIN, SPD_MAX);
+    if (term_held(HOLD_FIRE)) fire_cannon();
+}
+
+static int s_hold;                       /* this terminal reports held keys */
+static float s_steer_t;                  /* and one that doesn't: how long the last tap leans the rig */
+static void redraw(void);
+
 static void handle_key(int k)
 {
-    int d = term_dir(k);
-    if (d && G.dead <= 0) {
-        if (d == KEY_LEFT && G.px > 1) G.px--;
-        else if (d == KEY_RIGHT && G.px < PF_W - 2) G.px++;
+    int d = game_dir(k);
+    if (d) {
+        if (G.dead > 0) return;
+        if (s_hold) {                    /* the tap itself; holding is held_controls() */
+            if (d == KEY_LEFT) steer(-0.4f);
+            else if (d == KEY_RIGHT) steer(0.4f);
+            return;
+        }
+        if (d == KEY_LEFT) { steer(-1); G.steer = -1; s_steer_t = 0.18f; }
+        else if (d == KEY_RIGHT) { steer(1); G.steer = 1; s_steer_t = 0.18f; }
         else if (d == KEY_UP) G.spd = clampf(G.spd + 2, SPD_MIN, SPD_MAX);
         else if (d == KEY_DOWN) G.spd = clampf(G.spd - 3, SPD_MIN, SPD_MAX);
         return;
@@ -1223,31 +1095,91 @@ static void handle_key(int k)
         case ' ': case 'F': case '5': fire_cannon(); break;
         case 'X': case KEY_ENTER: case '0': use_special(); break;
         case 'Z': case 'C': case 'E':
-            G.sel = (G.sel + 1) % SP_COUNT; break;
+            G.sel = (G.sel + 1) % SP_COUNT; fx(FX_SELECT, 0, 0, 0); break;
+        case 'T':
+            G.autofire = g_autofire = !g_autofire;
+            message(G.autofire ? "AUTO-FIRE ON" : "AUTO-FIRE OFF", ATTR(WHITE, BLUE), 1.2f);
+            fx(FX_SELECT, 0, 0, 0);
+            break;
+        case 'M':
+            g_snd.sound = !g_snd.sound; g_snd.music = g_snd.sound; snd_apply();
+            if (g_snd.music) music_for_now();
+            message(g_snd.sound ? "SOUND ON" : "SOUND OFF", ATTR(WHITE, BLUE), 1.2f);
+            break;
         case 'P':
+            snd_engine(-1);
             popup("PAUSED", "Press any key to roll on", 0);
-            draw();                        /* take the box off the screen */
+            redraw();
             break;
         case 'Q': case KEY_ESC:
+            snd_engine(-1);
             if (popup("ABANDON PATROL?", "Your score still counts.  Y / N", 1)) { G.quit = 1; G.over = 1; }
-            draw();
+            redraw();
             break;
     }
+}
+
+/* the built-in trigger finger: long bursts, and it lets the gun cool */
+static void auto_fire(void)
+{
+    static int resting = 0;
+    if (!G.autofire) return;
+    if (G.heat > 82) resting = 1;
+    if (G.heat < 30) resting = 0;
+    if (!resting) fire_cannon();
+}
+
+#ifdef ASH_TESTING
+/* test builds, ASHLINE_BOT=1: drives itself, badly enough to see everything */
+static void bot(float dt)
+{
+    static float special;
+    Row *rw = row_y(PY - 3);
+    float want = (float)(rw->ml >= 0 ? (G.px < rw->ml ? rw->l + rw->ml - 3 : rw->mr + rw->r - 1) : rw->l + rw->r - 2) / 2, best = 99;
+    int i;
+    for (i = 0; i < MAX_ENT; i++) {
+        const Ent *e = &G.ent[i];
+        if (e->type == E_NONE || e->type == E_CIVIL || e->y > PY - 2) continue;
+        if (fabsf(e->x - G.fx) < best) { best = fabsf(e->x - G.fx); want = e->x + (float)e->w / 2 - 1.5f; }
+    }
+    for (i = 0; i < MAX_PICK; i++) if (G.pick[i].on && G.pick[i].fall <= 0 && sy_of_wy((float)G.pick[i].wy) < PY) want = (float)G.pick[i].x - 1;
+    want = clampf(want, (float)rw->l, (float)rw->r - 2);
+    if (fabsf(want - G.fx) > 0.5f) { steer(want > G.fx ? 18 * dt : -18 * dt); G.steer = want > G.fx ? 1 : -1; } else G.steer = 0;
+    G.spd = clampf(G.spd + 4 * dt, SPD_MIN, 22);
+    G.autofire = 1;
+    if ((special += dt) > 5) { special = 0; G.sel = rnd(0, 3); use_special(); }
+}
+#endif
+
+static void draw(float dt)
+{
+    if (s_hd) view_hd_draw(dt);
+    else if (term_256()) view_lo_draw();
+    else view_text_draw();
+}
+static void redraw(void)                 /* take a box off the screen */
+{
+    if (G.hangup || G.over) return;
+    draw(0);
+    scr_flush();
 }
 
 /* ------------------------------------------------------------------ */
 /*  Entry                                                              */
 /* ------------------------------------------------------------------ */
-void game_run(int mode, long hiscore, GameResult *res)
+void game_run(int mode, long day, long hiscore, GameResult *res)
 {
     uint64_t last, frame;
-    int i;
+    float drawn = 0;
+    int i, tick;
 
     memset(&G, 0, sizeof G);
     memset(&gen, 0, sizeof gen);
     memset(g_ring, 0, sizeof g_ring);
     g_seed ^= (unsigned)time(NULL) ^ (unsigned)term_now();
     if (!g_seed) g_seed = 1;
+    g_road_seed = day ? (unsigned)day * 2654435761u | 1u : rnd32() | 1u;
+    g_wave_seed = day ? (unsigned)day * 40503u | 1u : rnd32() | 1u;
 
     G.mode = mode; G.hiscore = hiscore;
     G.sector = 1; G.tier = 1;
@@ -1259,55 +1191,75 @@ void game_run(int mode, long hiscore, GameResult *res)
     G.spawnT = 2.5f; G.dropT = 6.0f; G.invuln = 2.0f;
 
     gen.terr = TR_DESERT; gen.c = PF_W / 2.0f + 0.5f; gen.w = 24; gen.tc = gen.c; gen.tw = gen.w; gen.hold = 40;
-    G.dist = 10; g_base = 10; G.rowsScored = 10;
+    G.dist = 10; g_base = 10; G.bestChain = 1; G.rowsScored = 10;
     gen.next = 0;
     for (i = 0; i < 50; i++) gen_one();
-    G.px = (row_y(PY + 1)->l + row_y(PY + 1)->r) / 2 - 1;
-    message("SECTOR 1: DUSTBOWL - KEEP THE ASHLINE OPEN", ATTR(BLACK, CYAN), 3.0f);
+    G.fx = (float)(G.px = (row_y(PY + 1)->l + row_y(PY + 1)->r) / 2 - 1);
+    message(day ? "TODAY'S PATROL - THE SAME ROAD FOR EVERYONE" : "SECTOR 1: DUSTBOWL - KEEP THE ASHLINE OPEN", ATTR(BLACK, CYAN), 3.0f);
 #ifdef ASH_TESTING
     /* test builds only: ASHLINE_SECTOR=1-4, ASHLINE_TIER=n, ASHLINE_BOSS=1 (boss right away),
      * ASHLINE_GOD=1 (can't be hurt), ASHLINE_SEED=n */
-    if (getenv("ASHLINE_SEED")) g_seed = (unsigned)atoi(getenv("ASHLINE_SEED")) | 1u;
+    if (getenv("ASHLINE_SEED")) g_seed = g_road_seed = g_wave_seed = (unsigned)atoi(getenv("ASHLINE_SEED")) | 1u;
     if (getenv("ASHLINE_TIER")) G.tier = atoi(getenv("ASHLINE_TIER"));
     if (getenv("ASHLINE_SECTOR")) {
         G.sector = atoi(getenv("ASHLINE_SECTOR"));
         gen.terr = (unsigned char)(G.sector - 1);
         gen.next = 0; gen.hold = 0;
         for (i = 0; i < 50; i++) gen_one();
-        G.px = (row_y(PY + 1)->l + row_y(PY + 1)->r) / 2 - 1;
+        G.fx = (float)(G.px = (row_y(PY + 1)->l + row_y(PY + 1)->r) / 2 - 1);
     }
     if (getenv("ASHLINE_BOSS")) G.sectorDist = (float)(SECTOR_LEN + 150L * (G.tier - 1) - 5);
     if (getenv("ASHLINE_GOD")) G.dmgMul = 0;
 #endif
 
     G.active = 1;
+    G.autofire = g_autofire;
+    memset(s_quiet, 0, sizeof s_quiet);
+    s_steer_t = s_held_for = 0;
+    s_hd = caps_hd_on();
+    tick = s_hd ? 33 : term_256() ? 40 : 50;
     scr_clear(ATTR(GRAY, BLACK));
     scr_invalidate();
+    term_pace_reset();
+    if (s_hd) view_hd_begin();
+    s_hold = term_hold_start();
+    music_for_now();
     last = term_now();
     while (!G.over) {
         uint64_t now = term_now();
         float dt = (float)(now - last) / 1000.0f;
+        int phase = G.bossPhase, sector = G.sector;
         if (dt > 0.1f) dt = 0.1f;
         last = now;
+        if (s_hold) held_controls(dt);
+        else if (s_steer_t > 0 && (s_steer_t -= dt) <= 0) G.steer = 0;
+#ifdef ASH_TESTING
+        if (getenv("ASHLINE_BOT") && G.dead <= 0) bot(dt);
+#endif
+        auto_fire();
         update(dt);
         if (G.over) break;
-        draw();
-        scr_flush();
+        if (sector != G.sector || (phase == 2 && G.bossPhase == 3)) music_for_now();
+        snd_engine(G.dead > 0 ? -1 : (G.spd - SPD_MIN) / (SPD_MAX - SPD_MIN) + (G.nitro > 0 ? 0.35f : 0));
+        snd_poll();
+        drawn += dt;
+        if (term_pace_ready(tick)) { draw(drawn); scr_flush(); term_pace_sent(); drawn = 0; }
 
-        frame = now + FRAME_MS;
+        frame = now + (uint64_t)tick;
         for (;;) {
             int64_t remain = (int64_t)(frame - term_now());
-            int k;
-            if (remain <= 0) break;
-            k = term_key((int)remain);
+            int k = term_key(remain > 0 ? (int)remain : 0);
             if (k != KEY_NONE) handle_key(k);
-            if (G.over) break;
+            if (G.over || (k == KEY_NONE && term_now() >= frame)) break;
         }
+        if (term_now() - now > 400) last = term_now();   /* a pause isn't driving time */
         if (!term_online()) { G.hangup = 1; G.over = 1; }
         if (G.hangup) break;
     }
 
     G.active = 0;
+    snd_engine(-1);
+    term_hold_stop();
     game_in_progress(res);
     res->quit = G.quit; res->hangup = G.hangup;
 }
@@ -1317,6 +1269,6 @@ int game_in_progress(GameResult *res)
     memset(res, 0, sizeof *res);
     res->score = G.score; res->sector = G.sector; res->tier = G.tier;
     res->kills = G.kills; res->bosses = G.bosses; res->distance = (long)G.dist - 10;
-    res->hangup = 1;
+    res->hangup = 1; res->chain = G.bestChain;
     return G.active;
 }
