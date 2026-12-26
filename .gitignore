@@ -1,0 +1,5 @@
+build*/
+releases/
+from-pc/
+data/
+__pycache__/
