@@ -67,6 +67,13 @@ keep the road open against the Cinder Gangs.
 | [docs/PLAYING.md](docs/PLAYING.md) | Players: controls, enemies, supplies, scoring |
 | [docs/BUILDING.md](docs/BUILDING.md) | Building from source |
 
+## License
+
+Ashline is released under the MIT license, copyright (c) 2026 Jerry Reed
+(StingRay): see [LICENSE](LICENSE).
+
+The third-party code in `third_party/` keeps its own licenses.
+
 OpenDoors is licensed under the GNU LGPL 2.1 (see
 `docs/OPENDOORS-LICENSE.txt` in each release); the full source of Ashline and
 the OpenDoors copy it was built with is in the `_source.zip` release archive.
