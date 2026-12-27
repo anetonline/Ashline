@@ -2,18 +2,20 @@
 
 Ashline is C99 with CMake. OpenDoors is vendored in `third_party/OpenDoors`
 (a copy of https://github.com/RealDeuce/OpenDoors, commit `2325949`,
-December 2026) and built as part of the project. The copy carries one fix,
-`patches/opendoors-telnet-cr.patch`, so Enter works with one press over a
-telnet socket; apply it with `git apply` if you swap in a fresh OpenDoors.
+December 2026) and built as part of the project. The copy carries two fixes:
+`patches/opendoors-telnet-cr.patch`, so Enter works with one press over a telnet
+socket, and `patches/opendoors-send-stall.patch`, so a line that pauses for a
+second doesn't lose output. Apply both with `git apply` if you swap in a fresh
+OpenDoors.
 
 ## Everything at once (from Linux)
 
     util/build_all.sh
-    util/make_release.sh 1.1.0
+    util/make_release.sh 1.1.1
 
 `build_all.sh` builds the four release targets below (skipping any whose
 compiler isn't installed); `make_release.sh` strips and packages them, with
-the docs, into `releases/ashline_v1.1.0/`, plus a source archive.
+the docs, into `releases/ashline_v1.1.1/`, plus a source archive.
 
 Compilers used: `gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`,
 `i686-w64-mingw32-gcc` (Debian/Ubuntu packages `gcc`,

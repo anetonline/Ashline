@@ -4,7 +4,7 @@
 <img width="1316" height="957" alt="image" src="https://github.com/user-attachments/assets/20bec9bd-23b4-47f2-bcb4-60238aa66255" />
 
 
-# ASHLINE v1.1.0
+# ASHLINE v1.1.1
 
 **A highway-combat door game for BBS systems** - by StingRay, A-Net Online BBS
 (telnet `bbs.a-net.online:1337`, web `a-net.fyi`)
@@ -34,6 +34,12 @@ keep the road open against the Cinder Gangs.
   every other drop file OpenDoors understands. Linux x86-64 and Raspberry Pi
   (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
   are FreeBSD and macOS builds too.
+
+## What's new in 1.1.1
+
+- A line that paused for a second lost the rest of what was on its way: HD could
+  switch itself off after a minute of waiting, or the screen was left garbled.
+  Now the door waits for the line and carries on.
 
 ## What's new in 1.1.0
 
