@@ -681,6 +681,7 @@ static void before_exit(void)
     GameResult r;
     if (game_in_progress(&r)) record_score(&r);
     ibbs_spawn_sync();
+    term_pads_stop();
     snd_stop();
     term_hold_stop();
     caps_stop();
@@ -728,7 +729,7 @@ int main(int argc, char *argv[])
     ibbs_spawn_sync();
     term_init();
     caps_detect();
-    caps_start();
+    caps_start(); term_pads_start();
     caps_set_color(g_prefs.colors);
     g_snd.sound = g_prefs.sound; g_snd.engine = g_prefs.engine; g_snd.music = g_prefs.music;
     snd_start();

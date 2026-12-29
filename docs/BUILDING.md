@@ -11,7 +11,7 @@ OpenDoors.
 ## Everything at once (from Linux)
 
     util/build_all.sh
-    util/make_release.sh 1.1.2
+    util/make_release.sh 1.2.0
 
 `build_all.sh` builds the four release targets below (skipping any whose
 compiler isn't installed); `make_release.sh` strips and packages them, with

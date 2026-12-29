@@ -34,6 +34,13 @@ keep the road open against the Cinder Gangs.
   (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
   are FreeBSD and macOS builds too.
 
+## What's new in 1.2.0
+
+- **Gamepads work in the menus too**, not only on the road: the stick picks, A
+  chooses, B goes back. A stick that is never quite still no longer slows the
+  game down. It takes the newest SyncTERM 2.0. Thanks to Deuce, SyncTERM's
+  author, for the suggestion.
+
 ## What's new in 1.1.2
 
 - **Synchronet sysops can install it with one command**: the package now has an

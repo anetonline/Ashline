@@ -1027,7 +1027,9 @@ static int popup(const char *title, const char *line, int yesno)
     scr_flush();
     for (;;) {
         if (!term_online()) { G.hangup = 1; return 1; }
+        term_pad_ask(yesno);
         k = term_key(500);
+        term_pad_ask(0);
         snd_poll();
         if (k == KEY_NONE) continue;
         if (!yesno) return 1;
@@ -1113,7 +1115,7 @@ static void handle_key(int k)
             break;
         case 'Q': case KEY_ESC:
             snd_engine(-1);
-            if (popup("ABANDON PATROL?", "Your score still counts.  Y / N", 1)) { G.quit = 1; G.over = 1; }
+            if (popup("ABANDON PATROL?", term_pad_here() ? "Your score still counts.  A yes / B no" : "Your score still counts.  Y / N", 1)) { G.quit = 1; G.over = 1; }
             redraw();
             break;
     }

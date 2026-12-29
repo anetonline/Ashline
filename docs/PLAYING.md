@@ -19,8 +19,20 @@ traffic alone, and bring down the Juggernaut war-rig at the end of every sector.
 | Q | abandon the patrol (your score still counts) |
 
 With **SyncTERM 2.0** you can hold keys down: steer, speed up and fire all at
-once, and let go to stop. A **gamepad** works too: the stick or pad steers and
-sets the speed, A or the right trigger fires, B uses the special.
+once, and let go to stop.
+
+A **gamepad** works too, in the newest SyncTERM 2.0. In the menus the stick or
+the pad picks, A chooses and B goes back. On the road:
+
+| Gamepad | Does |
+|---|---|
+| Stick or pad | steer, throttle up, brake |
+| A or right trigger | nose cannon |
+| B | use the selected special |
+| X, Y, LB or RB | choose the next special |
+| Left trigger | brake |
+| Start | pause |
+| Back | abandon the patrol |
 
 ## Today's Patrol
 
