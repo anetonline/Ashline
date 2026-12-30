@@ -78,10 +78,12 @@ ashline: {
         cmd: /path/to/ashline/ashline
         args: [ "-D", "{dropFilePath}" ]
         cwd: /path/to/ashline
-        io: socket
+        io: stdio
     }
 }
 ```
+
+It has to be `io: stdio`: with `io: socket`, callers see a blank screen.
 
 ### Other BBS software
 
