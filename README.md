@@ -35,6 +35,15 @@ keep the road open against the Cinder Gangs.
   (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
   are FreeBSD and macOS builds too.
 
+## What's new in 1.2.1
+
+- **Faster:** each screen update goes out at once, instead of waiting for the caller's
+  computer to confirm the one before.
+- **Windows:** faster for callers. The game no longer draws everything a second time
+  in the window on the BBS computer, so that window stays blank during a call.
+- If the BBS gave the caller's speed as 0 in DOOR32.SYS, the game ran on the BBS
+  computer's own screen and the caller saw nothing. It now goes to the caller.
+
 ## What's new in 1.2.0
 
 - **Gamepads work in the menus too**, not only on the road: the stick picks, A
