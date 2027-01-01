@@ -14,6 +14,7 @@
  *
  * World pixels (q) count up the road from its start; the bottom of the
  * screen shows q = s_at. */
+#include "caps.h"
 #include "play.h"
 #include "hd.h"
 #include <math.h>
@@ -30,13 +31,27 @@ static long s_at;                       /* world pixel at the bottom of the scre
 static int s_valid;                     /* buffer 0 holds the road */
 static float s_shown_x, s_clock;
 
+/* A macro holds the first part of a command, and the rest follows it as text.
+ * SyncTERM joins the two; RGTerm runs the macro by itself and would print the
+ * rest on the screen.  So only SyncTERM gets macros, and for the others the
+ * first part is kept here and sent each time. */
+static char s_body[64][256];
+static void spell_out(char *b, size_t n)
+{
+    char rest[256];
+    int m = 0, at = 0;
+    if (caps_macros() || sscanf(b, "\x1b[%d*z%n", &m, &at) != 1 || !at || m < 0 || m > 63) return;
+    snprintf(rest, sizeof rest, "%s", b + at);
+    snprintf(b, n, "%s%s", s_body[m], rest);
+}
 static void out(const char *fmt, ...)
 {
-    char b[320];
+    char b[520];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
+    spell_out(b, sizeof b);
     scr_pre(b);
 }
 static unsigned s_seed = 12345;
@@ -50,11 +65,14 @@ static int s_macros;
 
 static void define_macro(int n, const char *body)
 {
+    if (!caps_macros()) { if (n >= 0 && n < 64) snprintf(s_body[n], sizeof s_body[n], "%s", body); return; }
+    {
     char b[400];
     int o = snprintf(b, sizeof b, "\x1bP%d;0;1!z", n);
     for (; *body && o < (int)sizeof b - 4; body++) o += snprintf(b + o, sizeof b - (size_t)o, "%02x", (unsigned char)*body);
     snprintf(b + o, sizeof b - (size_t)o, ST);
     scr_pre(b);
+    }
 }
 
 /* a piece of a sheet rectangle, w x h from (sx, sy) in it, to (x, y) */

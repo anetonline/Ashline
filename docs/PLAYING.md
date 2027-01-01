@@ -18,7 +18,7 @@ traffic alone, and bring down the Juggernaut war-rig at the end of every sector.
 | P | pause |
 | Q | abandon the patrol (your score still counts) |
 
-With **SyncTERM 2.0** you can hold keys down: steer, speed up and fire all at
+With **SyncTERM 2.0** or **RGTerm** you can hold keys down: steer, speed up and fire all at
 once, and let go to stop.
 
 A **gamepad** works too, in the newest SyncTERM 2.0. In the menus the stick or
@@ -45,12 +45,12 @@ Press **C** on the title screen to change the display, or open **Options**.
 
 | Display | What you get |
 |---|---|
-| HD | smooth scrolling, detailed vehicles and a dashboard (SyncTERM 2.0) |
+| HD | smooth scrolling, detailed vehicles and a dashboard (SyncTERM 1.10 or newer, RGTerm) |
 | 24-bit, 256 colors | the road in half-block pixels |
 | 16 colors | the classic ANSI look, and the least to send |
 
-SyncTERM 2.0 also plays real engine, gun and explosion sounds and music for
-every sector. Options turns sound, engine and music on or off separately.
+SyncTERM and RGTerm also play real engine, gun and explosion sounds, and music for
+every sector (SyncTERM 2.0 or RGTerm). Options turns sound, engine and music on or off separately.
 
 ## The Cinder Gangs
 
@@ -110,3 +110,8 @@ A vehicle that spins off the road is wrecked, and worth a bonus.
 - Clearing a sector also repairs 50 armor.
 
 You start with three rigs (four on Easy).
+
+## HD in SyncTERM 1.10
+
+In SyncTERM 1.10 moving pictures flicker in HD, so Auto stays with 24-bit color
+there. You can still pick HD yourself. SyncTERM 2.0 and RGTerm show it smoothly.

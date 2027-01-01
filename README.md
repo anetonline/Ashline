@@ -13,11 +13,11 @@ The fires took the interior years ago. One highway still crosses the burn:
 the Ashline. You drive a Warden rig - armored, fast, with a nose cannon - and
 keep the road open against the Cinder Gangs.
 
-- **HD in SyncTERM 2.0**: smooth scrolling at 30 frames a second, detailed
+- **HD in SyncTERM 1.10 or newer and RGTerm**: smooth scrolling at 30 frames a second, detailed
   vehicles and a real dashboard. 24-bit and 256-color half-block displays, and
   the classic 16-color ANSI for every other terminal.
-- Engine, weapons, explosions and seven pieces of music (SyncTERM 2.0).
-- Hold keys down or use a gamepad in SyncTERM 2.0.
+- Engine, weapons, explosions and seven pieces of music (SyncTERM 2.0 or RGTerm).
+- Hold keys down in SyncTERM 2.0 or RGTerm, or use a gamepad in SyncTERM 2.0.
 - **Today's Patrol**: one road a day, the same for everyone.
 - Four sectors, each with its own road: **Dustbowl** (desert), **Rust City**
   (walls and median barriers), **Spillway** (a narrow bridge over water) and
@@ -34,6 +34,16 @@ keep the road open against the Cinder Gangs.
   every other drop file OpenDoors understands. Linux x86-64 and Raspberry Pi
   (ARM64) builds are fully static; Windows builds come in 32- and 64-bit; there
   are FreeBSD and macOS builds too.
+
+## What's new in 1.2.2
+
+- HD now works in RGTerm too. In SyncTERM 1.10a you can turn it on yourself; Auto
+  stays with 24-bit color there, because moving pictures flicker in HD. SyncTERM 2.0
+  is as it was.
+- Today's Patrol, when it runs past midnight (UTC), no longer counts as the next
+  day's.
+- On a slow line a caller no longer misses out on HD, sound and music because the
+  terminal's answer came late.
 
 ## What's new in 1.2.1
 

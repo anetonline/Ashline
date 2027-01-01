@@ -429,10 +429,12 @@ static void show_hall(int page, int highlight)
 /* ------------------------------------------------------------------ */
 /*  After a patrol                                                     */
 /* ------------------------------------------------------------------ */
+static long s_day;                                          /* the daily road being driven */
 static int record_score(const GameResult *r)
 {
     Score s;
     if (r->score <= 0) return 0;
+    if (g_daily && s_day != scores_today()) return 0;       /* home after midnight (UTC): that day is closed, and this score is not for the new road */
     memset(&s, 0, sizeof s);
     s.score = r->score; s.tier = r->tier; s.sector = r->sector; s.kills = r->kills; s.mode = g_daily ? MODE_NORMAL : g_prefs.mode;
     snprintf(s.name, sizeof s.name, "%s", g_player);
@@ -499,7 +501,7 @@ static void options(void)
         option(10, 'E', "Engine", g_prefs.engine ? "On" : "Off");
         option(11, 'M', "Music", g_prefs.music ? "On" : "Off");
         option(13, 'T', "Auto-fire", g_prefs.autofire ? "On: the cannon fires by itself, and rests when it's hot" : "Off: Space or F fires");
-        scr_put(6, 16, "Auto shows the most your terminal says it can.  HD needs SyncTERM 2.0:", ATTR(DGRAY, BLACK));
+        scr_put(6, 16, "Auto shows the most your terminal says it can.  HD (SyncTERM 1.10+):", ATTR(DGRAY, BLACK));
         scr_put(6, 17, "smooth scrolling, real vehicles and a dashboard.  24-bit and 256 colors", ATTR(DGRAY, BLACK));
         scr_put(6, 18, "use half-block pixels.  On a slow line, 16 colors sends the least.", ATTR(DGRAY, BLACK));
         scr_put(6, 20, g_caps.keys ? "Hold the keys down to steer, speed up and fire.  Gamepads work too." : "Tap or hold a key to steer.  SyncTERM 2.0 also takes a gamepad.", ATTR(DGRAY, BLACK));
@@ -617,7 +619,8 @@ static void patrol(int daily)
     g_daily = daily;
     if (scores_load(daily ? BOARD_DAILY : BOARD_HALL, list) > 0) hi = list[0].score;
     g_autofire = g_prefs.autofire;
-    game_run(daily ? MODE_NORMAL : g_prefs.mode, daily ? scores_today() : 0, hi, &r);
+    s_day = daily ? scores_today() : 0;
+    game_run(daily ? MODE_NORMAL : g_prefs.mode, s_day, hi, &r);
     after_patrol(&r);
     if (r.hangup) return;
     scr_invalidate();
@@ -644,9 +647,12 @@ static void title_loop(void)
             continue;
         }
         if (k == 'C') {
-            if (g_prefs.colors == COLOR_24BIT || g_prefs.colors == COLOR_AUTO) s_title_note = caps_hd_why_not();
-            g_prefs.colors = caps_next_color(g_prefs.colors);
-            caps_set_color(g_prefs.colors);
+            {
+                int was = g_prefs.colors;
+                g_prefs.colors = caps_next_color(was);
+                caps_set_color(g_prefs.colors);
+                if (was == COLOR_24BIT || was == COLOR_AUTO) s_title_note = caps_hd_why_not();      /* NULL once HD is on */
+            }
             prefs_save(g_player);
             scr_invalidate();
             whole = 1;

@@ -165,8 +165,8 @@ Background syncs print nowhere, so the result of the last one is kept in
 - Callers need an ANSI terminal of at least 80x24 with the CP437 character
   set (SyncTERM, NetRunner, Mystic/ENiGMA web clients, PuTTY with CP437...).
   Callers without ANSI are told so and can still choose to try.
-- **HD** needs SyncTERM 2.0 in an 80-column screen mode with 8- or 9-pixel wide
-  characters. Options says so when only the mode is wrong. The pictures are
+- **HD** needs SyncTERM 1.10 or newer, or RGTerm, in an 80-column screen mode with
+  8- or 9-pixel wide characters. Music needs SyncTERM 2.0 or RGTerm. Options says so when only the mode is wrong. The pictures are
   sent once per call and take about 380 KB (SyncTERM with JPEG XL; more
   without); the sounds are kept in SyncTERM's cache for the next call.
 - While driving, HD sends about 25 KB/s, 16 colors 12-17 KB/s, 256 colors

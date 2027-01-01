@@ -11,6 +11,7 @@ program is run as a prefix: tests/play.py arch -x86_64 ./ashline"""
 import atexit, os, re, select, shutil, socket, subprocess, sys, tempfile, time
 
 APC, ST = b"\x1b_SyncTERM:", b"\x1b\\"
+REV, VER = (b"1;333", b"RGTERM v1.17 (Linux)") if os.environ.get("PLAY_AS") == "rgterm" else (b"1;332", b"SyncTERM 1.10a") if os.environ.get("PLAY_AS") == "1.10" else (b"2;0", b"SyncTERM 2.0")      # who answers
 
 
 class Call:
@@ -53,15 +54,18 @@ class Call:
             elif not self.hd:
                 continue
             elif end == b"c" and pre == b"":
-                out += b"\x1b[=67;84;101;114;109;2;0c"
+                out += b"\x1b[=67;84;101;114;109;%sc" % REV
             elif end == b"c" and pre == b"<":
                 out += b"\x1b[<0;1;2;3;4;6;7c"
+            elif end == b"n" and pre == b"=" and arg == b"3":
+                out += b"\x1b[=3;%d;%dn" % (self.hd[1], self.hd[0])
             elif end == b"t" and arg == b"16":
-                out += b"\x1b[6;%d;%dt" % (self.hd[1], self.hd[0])
+                if VER != b"SyncTERM 1.10a":               # it has no answer to this one
+                    out += b"\x1b[6;%d;%dt" % (self.hd[1], self.hd[0])
             elif apc and apc.startswith(b"SyncTERM:"):
                 part = apc.split(b";")
                 if apc == b"SyncTERM:VER":
-                    out += APC + b"VER;SyncTERM 2.0" + ST
+                    out += APC + b"VER;" + VER + ST
                 elif apc == b"SyncTERM:Q;JXL":
                     out += b"\x1b[=1;1-n"
                 elif part[0] == b"SyncTERM:C" and part[1] == b"L":
@@ -84,6 +88,7 @@ class Call:
                 if not d:
                     self.fail("%s: the door hung up" % what)
                 self.raw += d
+                assert not VER.startswith(b"RGTERM") or b"\x1bP" not in self.raw[-len(d) - 1:], "RGTerm runs a macro by itself: half a command spills on the screen"
                 self.new += d
                 self.answer(d)
             if want() if callable(want) else re.search(want, self.text()):
@@ -160,7 +165,7 @@ else:
     if not os.path.exists(today) or "Tester" not in open(today).read():
         sys.exit("FAILED: a patrol cut off by a hang-up was not recorded")
     print("  ok: the patrol cut short was recorded")
-    for cell in ((8, 16), (9, 16), (8, 14), (8, 8)):
+    for cell in () if VER == b"SyncTERM 1.10a" else ((8, 16), (9, 16), (8, 14), (8, 8)):      # there HD is only for who picks it
         print("HD, %dx%d characters" % cell)
         c = Call(cmd, hd=cell)
         c.drive()
